@@ -287,6 +287,39 @@ export function withoutGuessedLocations(form, lastAuto) {
   };
 }
 
+/**
+ * What a location line in the Text tab says to mean where you are. A block
+ * with no location line gets none; this is how to ask for yours.
+ */
+export const HERE_LOCATION = '[here]';
+
+export function isHereLocation(location) {
+  return String(location ?? '').trim().toLowerCase() === HERE_LOCATION;
+}
+
+/** Whether any rating on the form still says [here] rather than a place. */
+export function hasHereLocations(form) {
+  return ratingIdsOf(form).some((id) => isHereLocation(readRatingField(form, id, 'location')));
+}
+
+/**
+ * Swap every [here] on the form for where you are — `here` is
+ * { location, coordinates } — or for no location when that isn't known, so the
+ * placeholder itself is never saved. Ratings are re-read as they go, since
+ * filling in one can carry to the ratings linked to it.
+ */
+export function fillHereLocations(form, here) {
+  const patch = here?.location
+    ? { location: here.location, coordinates: here.coordinates || '' }
+    : { location: '', coordinates: '' };
+  let next = form;
+  for (const id of ratingIdsOf(form)) {
+    if (!isHereLocation(readRatingField(next, id, 'location'))) continue;
+    next = applyLinkedChange(next, id, 'location', patch);
+  }
+  return next;
+}
+
 export function applyAutoLocations(form, suggestFor, lastAuto, { isEdit = false, dismissed = new Set() } = {}) {
   let next = form;
   const guesses = new Map(lastAuto);
@@ -777,6 +810,8 @@ export default function AddEditEntryModal({
   // the field and they're no longer where that is.
   const coordsForRef = useRef(new Map());
   const [locating, setLocating] = useState(false);
+  const [hereFailed, setHereFailed] = useState(false);
+  const submittingRef = useRef(false);
 
   function fillGuessedLocations(target) {
     const result = applyAutoLocations(target, autoLocation.suggestFor, lastGuessRef.current, {
@@ -859,6 +894,7 @@ export default function AddEditEntryModal({
       setMode('form');
       setTextErrors([]);
       setTextWarnings([]);
+      setHereFailed(false);
       textDirtyRef.current = false;
       lastGuessRef.current = new Map();
       dismissedRef.current = new Set();
@@ -1157,8 +1193,29 @@ export default function AddEditEntryModal({
     // What the box says is what you meant: a block with no location line has
     // no location, so nothing written here is ever guessed at afterwards.
     for (const id of ratingIdsOf(result.form)) dismissedRef.current.add(id);
-    setForm(result.form);
-    return result.form;
+    // Unless it says [here]: that's asking for where you are. Known already,
+    // it's filled in now; otherwise the form shows [here] until it's found.
+    let next = result.form;
+    setHereFailed(false);
+    if (hasHereLocations(next)) {
+      if (autoLocation.here?.location) next = fillHereLocations(next, autoLocation.here);
+      else locateForHere();
+    }
+    setForm(next);
+    return next;
+  }
+
+  /** Find where you are for the ratings still saying [here]. */
+  async function locateForHere() {
+    setLocating(true);
+    try {
+      const here = await autoLocation.locate();
+      if (!here?.location) setHereFailed(true);
+      setForm((f) => fillHereLocations(f, here));
+      return here;
+    } finally {
+      setLocating(false);
+    }
   }
 
   function handleModeChange(nextMode) {
@@ -1207,7 +1264,11 @@ export default function AddEditEntryModal({
         {autoLocationPref === 'on' && (
           <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <PlaceIcon sx={{ fontSize: '0.9rem' }} />
-            A block with no location line is saved without one. The location button in the form fills in where you are.
+            <span>
+              A block with no location line is saved without one. Write
+              {' '}<Box component="span" sx={{ fontFamily: 'monospace' }}>{HERE_LOCATION}</Box>{' '}
+              as the location line to use where you are.
+            </span>
           </Typography>
         )}
         {textErrors.length > 0 && (
@@ -1230,11 +1291,23 @@ export default function AddEditEntryModal({
 
   // ── Submit ──────────────────────────────────────────────────────────────────
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
-    // Text edits are folded in first, so both tabs save the same thing.
-    // Guesses too, in case a restaurant was named less than a moment ago.
-    const form = fillGuessedLocations(commitText());
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    try {
+      // Text edits are folded in first, so both tabs save the same thing.
+      // Guesses too, in case a restaurant was named less than a moment ago.
+      let form = fillGuessedLocations(commitText());
+      // A [here] still waiting on where you are is waited for, never saved.
+      if (hasHereLocations(form)) form = fillHereLocations(form, await locateForHere());
+      saveForm(form);
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  function saveForm(form) {
 
     // Resolve a pending new-category name to a UUID, deduped by lowercase name.
     const newCatCache = new Map();
@@ -1704,6 +1777,14 @@ export default function AddEditEntryModal({
             <Tab label="Text" value="text" sx={{ minHeight: 36, py: 0 }} />
           </Tabs>
 
+          {hereFailed && (
+            <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setHereFailed(false)}>
+              {autoLocationPref === 'on'
+                ? `Couldn't tell where you are, so ${HERE_LOCATION} was left without a location.`
+                : `Location is turned off, so ${HERE_LOCATION} was left without a location.`}
+            </Alert>
+          )}
+
           {mode === 'text' && renderTextMode()}
 
           {/* Kept mounted so switching tabs doesn't lose focus or scroll position. */}
@@ -1940,7 +2021,7 @@ export default function AddEditEntryModal({
             </Tooltip>
           )}
           <Button onClick={onClose} disabled={loading}>Cancel</Button>
-          <Button type="submit" variant="contained" disabled={loading}
+          <Button type="submit" variant="contained" disabled={loading || locating}
             startIcon={loading ? <CircularProgress size={16} color="inherit" /> : null}>
             {loading ? 'Saving…' : 'Save'}
           </Button>

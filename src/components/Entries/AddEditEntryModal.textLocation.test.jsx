@@ -3,20 +3,28 @@
  * are, to check that ratings written in the Text tab never get it filled in —
  * one restaurant or several — while the form still does.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 const here = { location: 'Hampden, Denver', coordinates: '39.65432, -104.91234' };
+// `known`: a phone, which knows where it is from the start. Off, it's a
+// computer, which only finds out when asked (`locate`).
+const device = vi.hoisted(() => ({ known: true, locate: null }));
 vi.mock('../../hooks/useAutoLocation', async (importOriginal) => {
   const actual = await importOriginal();
-  const suggestFor = () => here;
   const request = () => {};
-  const locate = async () => here;
   return {
     ...actual,
-    useAutoLocation: () => ({ here, ready: true, locate, request, suggestFor, version: 0 }),
+    useAutoLocation: () => ({
+      here: device.known ? here : null,
+      ready: true,
+      locate: device.locate,
+      request,
+      suggestFor: () => (device.known ? here : null),
+      version: 0,
+    }),
   };
 });
 vi.mock('../../services/geoService', () => ({
@@ -35,9 +43,10 @@ const categories = [{ uuid: 'c-food', entryType: 'category', restaurantName: 'Fo
 const settle = () => act(() => new Promise((r) => setTimeout(r, 800)));
 
 let cleanup = () => {};
+beforeEach(() => { device.known = true; device.locate = vi.fn(async () => here); });
 afterEach(() => { cleanup(); cleanup = () => {}; });
 
-async function render() {
+async function render(props = {}) {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -46,6 +55,7 @@ async function render() {
       open: true, entry: null, categories, foodEntries: [],
       onSave: () => {}, onAddCategory: () => {}, onClose: () => {},
       showAdvancedByDefault: true,
+      ...props,
     }));
   });
   cleanup = () => { act(() => root.unmount()); container.remove(); };
@@ -109,5 +119,53 @@ describe('locations and the Text tab', () => {
     await render();
     await writeInTextTab(['Zorbas', 'Denver', 'Gyro 8', '', 'Izzio', 'Tart 9'].join('\n'));
     expect(locationInputs().map((i) => i.value)).toEqual(['Denver', '']);
+  });
+});
+
+describe('[here] as a location line', () => {
+  it('fills in where you are for that block only', async () => {
+    await render();
+    await writeInTextTab(['Zorbas', '[here]', 'Gyro 8', '', 'Izzio', 'Tart 9', '', 'In-N-Out', 'Aurora', 'Fries 7'].join('\n'));
+    expect(locationInputs().map((i) => i.value)).toEqual(['Hampden, Denver', '', 'Aurora']);
+    expect(document.body.textContent).toContain('39.65432, -104.91234');
+  });
+
+  it('finds where you are when the device has not been asked yet', async () => {
+    device.known = false;
+    await render();
+    await writeInTextTab(['Zorbas', '[here]', 'Gyro 8'].join('\n'));
+    expect(device.locate).toHaveBeenCalled();
+    expect(locationInputs().map((i) => i.value)).toEqual(['Hampden, Denver']);
+  });
+
+  it('saves where you are, waiting for it if need be', async () => {
+    device.known = false;
+    let found;
+    device.locate = vi.fn(() => new Promise((r) => { found = r; }));
+    const onSave = vi.fn();
+    await render({ onSave });
+    await act(async () => { tab('Text').click(); });
+    const box = textBox();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    await act(async () => {
+      setValue.call(box, ['Zorbas', '[here]', 'Gyro 8'].join('\n'));
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { document.querySelector('form').requestSubmit(); });
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => { found(here); });
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const [saved] = onSave.mock.calls[0][0];
+    expect(saved.location).toBe('Hampden, Denver');
+    expect(saved.coordinates).toBe('39.65432, -104.91234');
+  });
+
+  it("never saves the placeholder when where you are can't be found", async () => {
+    device.known = false;
+    device.locate = vi.fn(async () => null);
+    await render();
+    await writeInTextTab(['Zorbas', '[here]', 'Gyro 8'].join('\n'));
+    expect(locationInputs().map((i) => i.value)).toEqual(['']);
+    expect(document.body.textContent).toContain("Couldn't tell where you are");
   });
 });

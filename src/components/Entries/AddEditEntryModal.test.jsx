@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   applyLinkedChange, buildLinkPlan, applyTextToForm, formToRatings, cloneEntryToForm, applyRatingCategory,
   applyAutoLocations, ratingIdsOf, withoutGuessedLocations,
+  isHereLocation, hasHereLocations, fillHereLocations,
 } from './AddEditEntryModal';
 import { msToDateInput } from '../../utils/dateUtils';
 import { convertBetweenScales, roundToValidScore } from '../../utils/scaleUtils';
@@ -477,5 +478,63 @@ describe('text mode never fills in where you are', () => {
     const shown = generateTextLines(formToRatings(withoutGuessedLocations(typed, new Map())), categories)
       .map((l) => l.text).join('\n');
     expect(shown).toContain('Hampden, Denver');
+  });
+});
+
+describe('[here] in the Text tab', () => {
+  const categories = [{ uuid: 'c-greek', restaurantName: 'greek', ratingCategory: '' }];
+  const here = { location: 'Hampden, Denver', coordinates: '39.65432, -104.91234' };
+
+  function fromText(text) {
+    const lines = generateTextLines(formToRatings(makeForm([])), categories);
+    return applyTextToForm(makeForm([]), text, categories, lines).form;
+  }
+  const locations = (form) => [form.location, ...form.additionalRatings.map((r) => r.location)];
+
+  it('is read however it is cased or spaced, and only on its own', () => {
+    expect(isHereLocation('[here]')).toBe(true);
+    expect(isHereLocation('  [Here] ')).toBe(true);
+    expect(isHereLocation('here')).toBe(false);
+    expect(isHereLocation('[here] Denver')).toBe(false);
+    expect(isHereLocation('')).toBe(false);
+  });
+
+  it('fills in where you are, with the coordinates', () => {
+    const form = fillHereLocations(fromText(['Zorbas', '[here]', 'Gyro 8 greek'].join('\n')), here);
+    expect(form.location).toBe('Hampden, Denver');
+    expect(form.coordinates).toBe('39.65432, -104.91234');
+    expect(hasHereLocations(form)).toBe(false);
+  });
+
+  it('fills in only the blocks that ask for it', () => {
+    const text = ['Zorbas', 'Gyro 8 greek', '', 'Izzio', '[here]', 'Tart 9', '', 'In-N-Out', 'Aurora', 'Fries 7'].join('\n');
+    const parsed = fromText(text);
+    expect(hasHereLocations(parsed)).toBe(true);
+    expect(locations(fillHereLocations(parsed, here))).toEqual(['', 'Hampden, Denver', 'Aurora']);
+  });
+
+  it('fills every rating under a [here] block', () => {
+    const parsed = fromText(['Zorbas', '[here]', 'Gyro 8 greek', 'Fries 5'].join('\n'));
+    expect(locations(fillHereLocations(parsed, here))).toEqual(['Hampden, Denver', 'Hampden, Denver']);
+  });
+
+  it('leaves no location, never the placeholder, when where you are is unknown', () => {
+    const form = fillHereLocations(fromText(['Zorbas', '[here]', 'Gyro 8 greek'].join('\n')), null);
+    expect(form.location).toBe('');
+    expect(form.coordinates).toBe('');
+    expect(hasHereLocations(form)).toBe(false);
+  });
+
+  it('carries to linked ratings as any location change does', () => {
+    const form = { ...makeForm([follower(1, 'primary', { location: '[here]' })]), location: '[here]' };
+    const next = fillHereLocations(form, here);
+    expect(locations(next)).toEqual(['Hampden, Denver', 'Hampden, Denver']);
+    expect(next.additionalRatings[0].linkParentId).toBe('primary');
+  });
+
+  it('leaves a form without [here] as it was', () => {
+    const form = fromText(['Zorbas', 'Denver', 'Gyro 8 greek'].join('\n'));
+    expect(hasHereLocations(form)).toBe(false);
+    expect(fillHereLocations(form, here)).toBe(form);
   });
 });
