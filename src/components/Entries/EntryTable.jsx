@@ -45,6 +45,7 @@ import FormControlLabel from '@mui/material/FormControlLabel';
 import { formatDate } from '../../utils/dateUtils';
 import { evalAdditionalInfo } from '../../utils/mathUtils';
 import { convertToBaseScore, getBaseCategory } from '../../utils/scaleUtils';
+import { buildCategoryIndex, categoryLabel } from '../../utils/textModeUtils';
 import {
   LABEL_RESTAURANT, LABEL_FOOD_NAME, LABEL_RATING,
   LABEL_CATEGORY, LABEL_LOCATION, LABEL_DATE, LABEL_NOTES,
@@ -186,9 +187,11 @@ export default function EntryTable({
   const deferredFilters = useDeferredValue(filters);
   const deferredFilterLogic = useDeferredValue(filterLogic);
 
+  // Display names: a name two categories share gets its parent in front ("sandwich/chicken").
   const categoryMap = useMemo(() => {
+    const index = buildCategoryIndex(categories);
     const m = new Map();
-    for (const c of categories) m.set(c.uuid, c.restaurantName);
+    for (const c of categories) m.set(c.uuid, categoryLabel(c.uuid, index));
     return m;
   }, [categories]);
 

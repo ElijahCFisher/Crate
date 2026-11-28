@@ -8,7 +8,43 @@ import {
   generateText,
   generateTextLines,
   alignLines,
+  categoryLabel,
 } from './textModeUtils';
+
+describe('categoryLabel', () => {
+  const cats = [
+    { uuid: 'food', restaurantName: 'food', ratingCategory: '' },
+    { uuid: 'sandwich', restaurantName: 'sandwich', ratingCategory: 'food' },
+    { uuid: 'wings', restaurantName: 'Wings', ratingCategory: 'food' },
+    { uuid: 'sandwich-chicken', restaurantName: 'chicken', ratingCategory: 'sandwich' },
+    { uuid: 'wings-chicken', restaurantName: 'Chicken', ratingCategory: 'wings' },
+    { uuid: 'a', restaurantName: 'a', ratingCategory: 'food' },
+    { uuid: 'b', restaurantName: 'b', ratingCategory: 'food' },
+    { uuid: 'a-x', restaurantName: 'x', ratingCategory: 'a' },
+    { uuid: 'a-x-y', restaurantName: 'y', ratingCategory: 'a-x' },
+    { uuid: 'b-x', restaurantName: 'x', ratingCategory: 'b' },
+    { uuid: 'b-x-y', restaurantName: 'y', ratingCategory: 'b-x' },
+  ];
+  const idx = buildCategoryIndex(cats);
+
+  it('leaves a unique name alone', () => {
+    expect(categoryLabel('sandwich', idx)).toBe('sandwich');
+  });
+
+  it('puts the parent in front of a shared name, whatever its case', () => {
+    expect(categoryLabel('sandwich-chicken', idx)).toBe('sandwich/chicken');
+    expect(categoryLabel('wings-chicken', idx)).toBe('Wings/Chicken');
+  });
+
+  it('goes up further when the parents share a name too', () => {
+    expect(categoryLabel('a-x-y', idx)).toBe('a/x/y');
+    expect(categoryLabel('b-x', idx)).toBe('b/x');
+  });
+
+  it('returns nothing for an unknown category', () => {
+    expect(categoryLabel('nope', idx)).toBe('');
+  });
+});
 
 // "sandwich" > "chicken", plus a couple of flat ones.
 const categories = [

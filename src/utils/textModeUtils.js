@@ -214,6 +214,29 @@ export function categoryPhrase(uuid, index) {
 }
 
 /**
+ * A category's name for display: the bare name when no other category shares
+ * it, otherwise with as many parents in front as it takes to tell them apart
+ * ("sandwich/chicken" next to "wings/chicken").
+ */
+export function categoryLabel(uuid, index) {
+  const category = index.byUuid.get(uuid);
+  if (!category) return '';
+  const name = category.restaurantName || '';
+  const twins = (index.byName.get(normalize(name)) || []).filter((c) => c !== category);
+  if (twins.length === 0) return name;
+  const chain = ancestorChain(category, index.byUuid);
+  let rivals = twins.map((c) => ancestorChain(c, index.byUuid));
+  const parts = [name];
+  for (let depth = 0; depth < chain.length; depth++) {
+    const parentName = chain[depth].restaurantName || '';
+    parts.unshift(parentName);
+    rivals = rivals.filter((r) => normalize(r[depth]?.restaurantName) === normalize(parentName));
+    if (rivals.length === 0) break;
+  }
+  return parts.join('/');
+}
+
+/**
  * Read a line that is nothing but a date. `9/1` is this year; `9/1/25`,
  * `9/1/2025` and `2025-09-01` say which. Returns YYYY-MM-DD, or null when the
  * line isn't a date at all (or names a day that doesn't exist).
