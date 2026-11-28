@@ -10,6 +10,8 @@ export function useSettings(folderId) {
   const [notes, setNotes] = useState('');
   const [searchVocabulary, setSearchVocabulary] = useState('');
   const [fileId, setFileId] = useState(null);
+  // True once the settings file has been read: until then `notes` is a blank stand-in, not what's saved.
+  const [loaded, setLoaded] = useState(false);
 
   const fileIdRef = useRef(null);
   // Single ref tracking the authoritative settings state, used when writing
@@ -38,9 +40,11 @@ export function useSettings(folderId) {
       setShowAdvancedByDefault(false);
       setNotes('');
       setSearchVocabulary('');
+      setLoaded(false);
       return;
     }
     let cancelled = false;
+    setLoaded(false);
     async function init() {
       try {
         const id = await settingsService.getOrCreateSettingsFile(folderId);
@@ -68,6 +72,7 @@ export function useSettings(folderId) {
         setShowAdvancedByDefault(s.showAdvancedByDefault);
         setNotes(s.notes);
         setSearchVocabulary(s.searchVocabulary);
+        setLoaded(true);
       } catch (err) {
         console.error('Settings load failed:', err);
       }
@@ -207,6 +212,7 @@ export function useSettings(folderId) {
 
   return {
     fileId,
+    loaded,
     searchVocabulary, updateSearchVocabulary,
     bulkAdds, addBulkAdd, updateBulkAdd, setBulkAddsLocal,
     following, addToFollowing, removeFromFollowing, promoteToFollowing,

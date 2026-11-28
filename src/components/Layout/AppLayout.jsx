@@ -5,7 +5,10 @@ import LinearProgress from '@mui/material/LinearProgress';
 import Tabs from '@mui/material/Tabs';
 import Tab from '@mui/material/Tab';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { useDevicePreference, TAB_POSITION_KEY, TAB_POSITIONS } from '../../hooks/useDevicePreference';
+import {
+  useDevicePreference, TAB_POSITION_KEY, TAB_POSITIONS, START_PAGE_KEY, START_PAGES,
+} from '../../hooks/useDevicePreference';
+import { removeNoteBlock } from '../../utils/notesUtils';
 import Header from './Header';
 import EntryTable from '../Entries/EntryTable';
 import AddEditEntryModal from '../Entries/AddEditEntryModal';
@@ -81,6 +84,7 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
 
   const {
     fileId: settingsFileId,
+    loaded: settingsLoaded,
     bulkAdds, addBulkAdd, updateBulkAdd, setBulkAddsLocal,
     following, addToFollowing, removeFromFollowing, promoteToFollowing,
     requestedToFollow, addToRequestedToFollow, removeFromRequestedToFollow,
@@ -90,8 +94,9 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
     searchVocabulary, updateSearchVocabulary,
   } = useSettings(folderId);
 
-  // Tab
-  const [tab, setTab] = useState('entries');
+  // Tab — this device may open on Notes instead of the entries.
+  const [startPage] = useDevicePreference(START_PAGE_KEY, 'entries', START_PAGES);
+  const [tab, setTab] = useState(startPage);
   const wideScreen = useMediaQuery((theme) => theme.breakpoints.up('md'), { noSsr: true });
   const [tabPosition] = useDevicePreference(TAB_POSITION_KEY, 'side', TAB_POSITIONS);
   const sideTabs = wideScreen && tabPosition === 'side';
@@ -117,6 +122,8 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
   const [editingEntry, setEditingEntry] = useState(null);
   const [bulkAddEntries, setBulkAddEntries] = useState(null);
   const [cloneSource, setCloneSource] = useState(null);
+  // A finished block from Notes being turned into ratings; saved, it leaves the notes.
+  const [notesBlock, setNotesBlock] = useState(null);
   // The to-try item being rated through Add Entry, and open items a newly
   // saved rating seems to tick off.
   const [ratingToTry, setRatingToTry] = useState(null);
@@ -233,12 +240,22 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
     setAddEditOpen(true);
   }
 
+  function openFromNotes(block) {
+    setEditingEntry(null);
+    setBulkAddEntries(null);
+    setCloneSource(null);
+    setRatingToTry(null);
+    setNotesBlock(block);
+    setAddEditOpen(true);
+  }
+
   function closeAddEdit() {
     setAddEditOpen(false);
     setEditingEntry(null);
     setBulkAddEntries(null);
     setCloneSource(null);
     setRatingToTry(null);
+    setNotesBlock(null);
   }
 
   function openCategory(uuid) {
@@ -387,6 +404,7 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
   function handleSaveGroups(groups, linkPlan = null) {
     const builtGroups = addEntryGroups(groups, settingsFileId);
     applyLinkPlan(linkPlan, builtGroups || []);
+    if (notesBlock && builtGroups?.length) updateNotes(removeNoteBlock(notes, notesBlock));
     reconcileToTry((builtGroups || []).flat());
     if (builtGroups) {
       const allUuids = builtGroups.flat().map((e) => e.uuid);
@@ -562,7 +580,13 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
         )}
 
         {tab === 'notes' && (
-          <NotesPanel notes={notes} onChange={updateNotes} />
+          <NotesPanel
+            notes={notes}
+            onChange={updateNotes}
+            loaded={settingsLoaded}
+            categories={categories}
+            onMakeEntries={openFromNotes}
+          />
         )}
 
         {tab === 'settings' && (
@@ -599,6 +623,7 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
         entry={editingEntry}
         initialEntries={bulkAddEntries}
         prefill={cloneSource}
+        prefillText={notesBlock?.text}
         prefillTitle={ratingToTry
           ? `Rate: ${[ratingToTry.restaurantName, ratingToTry.specifier].filter(Boolean).join(' — ') || 'To Try item'}`
           : undefined}

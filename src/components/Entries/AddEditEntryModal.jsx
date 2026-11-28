@@ -758,6 +758,7 @@ export default function AddEditEntryModal({
   initialEntries,
   prefill,      // add mode only: an entry to start the new one from (Clone)
   prefillTitle, // add mode only: what to call the dialog when starting from `prefill`
+  prefillText,  // add mode only: ratings written out as text (from Notes); opens on the Text tab with them
   categories,
   foodEntries = [],
   onSave,
@@ -907,8 +908,17 @@ export default function AddEditEntryModal({
       } else {
         setForm(entryToForm(entry));
       }
+      // Written elsewhere: start on the Text tab with it, as if just typed
+      // there, so switching tabs or saving reads it in.
+      if (!entry && prefillText) {
+        textBaselineRef.current = [];
+        textRef.current = prefillText;
+        textDirtyRef.current = true;
+        setText(prefillText);
+        setMode('text');
+      }
     }
-  }, [open, entry, initialEntries, prefill, showAdvancedByDefault]);
+  }, [open, entry, initialEntries, prefill, prefillText, showAdvancedByDefault]);
 
   // Once typing settles, look up branches for the restaurants named and fill
   // in guesses; again whenever a lookup lands. Returns the same form when

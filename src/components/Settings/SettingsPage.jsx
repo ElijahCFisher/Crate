@@ -13,7 +13,9 @@ import DarkModeIcon from '@mui/icons-material/DarkMode';
 import ViewSidebarIcon from '@mui/icons-material/ViewSidebar';
 import TabIcon from '@mui/icons-material/Tab';
 import { useThemeMode } from '../../theme';
-import { useDevicePreference, TAB_POSITION_KEY, TAB_POSITIONS } from '../../hooks/useDevicePreference';
+import {
+  useDevicePreference, TAB_POSITION_KEY, TAB_POSITIONS, START_PAGE_KEY, START_PAGES,
+} from '../../hooks/useDevicePreference';
 import { AUTO_LOCATION_KEY, AUTO_LOCATION_VALUES } from '../../hooks/useAutoLocation';
 
 export default function SettingsPage({
@@ -25,6 +27,7 @@ export default function SettingsPage({
   const { mode, setMode } = useThemeMode();
   const [tabPosition, setTabPosition] = useDevicePreference(TAB_POSITION_KEY, 'side', TAB_POSITIONS);
   const [autoLocation, setAutoLocation] = useDevicePreference(AUTO_LOCATION_KEY, 'on', AUTO_LOCATION_VALUES);
+  const [startPage, setStartPage] = useDevicePreference(START_PAGE_KEY, 'entries', START_PAGES);
 
   return (
     <Box>
@@ -61,6 +64,19 @@ export default function SettingsPage({
       </ToggleButtonGroup>
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 3 }}>
         Side tabs apply on wide screens; narrow ones always keep them on top.
+      </Typography>
+
+      <FormControlLabel
+        control={
+          <Switch
+            checked={startPage === 'notes'}
+            onChange={(e) => setStartPage(e.target.checked ? 'notes' : 'entries')}
+          />
+        }
+        label="Open on the Notes page"
+      />
+      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 3 }}>
+        For jotting ratings down as you eat and adding them later. Saved per device.
       </Typography>
 
       <Typography variant="subtitle2" color="text.secondary" gutterBottom>Entry Form</Typography>

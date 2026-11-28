@@ -169,3 +169,19 @@ describe('[here] as a location line', () => {
     expect(document.body.textContent).toContain("Couldn't tell where you are");
   });
 });
+
+describe('ratings handed over from Notes', () => {
+  it("opens on the Text tab with them and saves them together", async () => {
+    const onSaveGroups = vi.fn();
+    await render({ onSaveGroups, prefillText: ['Zorbas', 'Denver', 'Gyro 8', 'Fries 5 salty', '11/20/2026'].join('\n') });
+    expect(tab('Text').getAttribute('aria-selected')).toBe('true');
+    expect(textBox().value).toContain('Gyro 8');
+    await act(async () => { document.querySelector('form').requestSubmit(); });
+    expect(onSaveGroups).toHaveBeenCalledTimes(1);
+    const [groups] = onSaveGroups.mock.calls[0];
+    const saved = groups.flat();
+    expect(saved.map((e) => e.specifier)).toEqual(['Gyro', 'Fries']);
+    expect(saved.every((e) => e.restaurantName === 'Zorbas' && e.location === 'Denver')).toBe(true);
+    expect(new Date(saved[0].dateRated).getDate()).toBe(20);
+  });
+});

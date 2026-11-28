@@ -38,3 +38,7 @@ export function useDevicePreference(key, fallback, allowed) {
 
 export const TAB_POSITIONS = ['side', 'top'];
 export const TAB_POSITION_KEY = 'crate_tab_position';
+
+/** Which page the app opens on. */
+export const START_PAGES = ['entries', 'notes'];
+export const START_PAGE_KEY = 'crate_start_page';
