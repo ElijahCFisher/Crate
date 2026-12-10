@@ -1269,7 +1269,9 @@ export default function AddEditEntryModal({
           {' '}<Box component="span" sx={{ fontFamily: 'monospace' }}>9/1</Box>{' '}(this year) or
           {' '}<Box component="span" sx={{ fontFamily: 'monospace' }}>9/1/25</Box>{' '}— dates what is
           above it: the one rating it sits under, the whole restaurant when it closes one, or every
-          restaurant above it that hasn't said otherwise.
+          restaurant above it that hasn't said otherwise. A backslash makes the next character plain
+          text —{' '}<Box component="span" sx={{ fontFamily: 'monospace' }}>{'\\3 cheese pasta 8'}</Box>{' '}is
+          a food called "3 cheese pasta", not a score of 3.
         </Typography>
         {autoLocationPref === 'on' && (
           <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'flex', alignItems: 'center', gap: 0.5 }}>

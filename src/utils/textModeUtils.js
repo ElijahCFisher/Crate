@@ -47,6 +47,13 @@
  * included — `[breakfast > french toast]` — and empty brackets mean no
  * category at all, so `Fries 7 [] chicken was dry` keeps "chicken was dry" as
  * notes rather than reading a category out of it.
+ *
+ * A backslash makes the next character plain text, for a word that would
+ * otherwise be read as something: `\3 cheese pasta 8` is "3 cheese pasta"
+ * scored 8, `Pier \9` on the location line is a location, `\9/1` as a
+ * restaurant isn't a date, and `Fries 7 \chicken was dry` keeps "chicken was
+ * dry" as notes. `\\` is a backslash. Rendering escapes whatever needs it, so
+ * the box reads back as what it was made from.
  */
 
 const SCORE_PATTERN = /^\d{1,2}(?:\.\d+)?$/;
@@ -64,6 +71,59 @@ const PATH_SEPARATOR = /\s*(?:->|>|\/)\s*/;
 const EXPLICIT_PATH = /^(\S+(?:\s*(?:->|>)\s*\S+)+)/;
 /** A category in square brackets, which says where it ends. */
 const BRACKETED_CATEGORY = /^\[([^\]]*)\]\s*/;
+
+/** Drop the backslashes that escape a character, keeping what they escape. */
+export function unescapeText(value) {
+  return String(value ?? '').replace(/\\([\s\S])/g, '$1');
+}
+
+/** Write a value so a backslash in it reads back as itself. */
+function escapeText(value) {
+  return String(value ?? '').replace(/\\/g, '\\\\');
+}
+
+/**
+ * Split a line into words. Each keeps what was written (`raw`), what it says
+ * (`text`), and whether any of it was escaped — an escaped word is only ever
+ * text: never a score, never part of a category.
+ */
+export function tokenize(line) {
+  const tokens = [];
+  let raw = '';
+  let text = '';
+  let escaped = false;
+  const flush = () => {
+    if (raw) tokens.push({ raw, text, escaped });
+    raw = '';
+    text = '';
+    escaped = false;
+  };
+  const chars = String(line ?? '');
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ch === '\\' && i + 1 < chars.length) {
+      raw += ch + chars[i + 1];
+      text += chars[i + 1];
+      escaped = true;
+      i++;
+    } else if (/\s/.test(ch)) {
+      flush();
+    } else {
+      raw += ch;
+      text += ch;
+    }
+  }
+  flush();
+  return tokens;
+}
+
+const joinText = (tokens) => tokens.map((t) => t.text).join(' ');
+const joinRaw = (tokens) => tokens.map((t) => t.raw).join(' ');
+
+/** A word that would be read as a score were it not escaped. */
+function looksLikeScore(word) {
+  return word === NO_SCORE || (SCORE_PATTERN.test(word) && parseFloat(word) <= 10);
+}
 
 function normalize(value) {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -278,11 +338,7 @@ export function formatDateLine(dateRated, now = new Date()) {
 }
 
 function findScoreIndex(tokens) {
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i] === NO_SCORE) return i;
-    if (SCORE_PATTERN.test(tokens[i]) && parseFloat(tokens[i]) <= 10) return i;
-  }
-  return -1;
+  return tokens.findIndex((t) => !t.escaped && looksLikeScore(t.text));
 }
 
 /** One phrase, several categories: take the outermost and say so. */
@@ -307,12 +363,14 @@ function ambiguous(matches, phrase, notes, index) {
  * back with a warning rather than silently doing something.
  */
 function splitCategoryAndNotes(tokens, index) {
-  const rest = tokens.join(' ');
+  const rest = joinText(tokens);
+  // Brackets are read off what was written, so an escaped one is just text.
+  const written = joinRaw(tokens);
 
-  const bracketed = BRACKETED_CATEGORY.exec(rest);
+  const bracketed = BRACKETED_CATEGORY.exec(written);
   if (bracketed) {
-    const phrase = bracketed[1].trim();
-    const notes = rest.slice(bracketed[0].length).trim();
+    const phrase = unescapeText(bracketed[1]).trim();
+    const notes = unescapeText(written.slice(bracketed[0].length)).trim();
     if (!phrase) return { ratingCategory: '', notes, warning: null };
     const matches = resolveCategoryMatches(phrase, index);
     if (matches.length === 1) return { ratingCategory: matches[0], notes, warning: null };
@@ -324,32 +382,35 @@ function splitCategoryAndNotes(tokens, index) {
     };
   }
 
-  for (let count = tokens.length; count >= 1; count--) {
-    const phrase = tokens.slice(0, count).join(' ');
+  // A category is never read through an escaped word.
+  const firstEscaped = tokens.findIndex((t) => t.escaped);
+  const readable = firstEscaped === -1 ? tokens.length : firstEscaped;
+  for (let count = readable; count >= 1; count--) {
+    const phrase = joinText(tokens.slice(0, count));
     const matches = resolveCategoryMatches(phrase, index);
     if (matches.length === 0) continue;
-    const notes = tokens.slice(count).join(' ');
+    const notes = joinText(tokens.slice(count));
     if (matches.length === 1) return { ratingCategory: matches[0], notes, warning: null };
     return ambiguous(matches, phrase, notes, index);
   }
 
-  const written = EXPLICIT_PATH.exec(rest);
+  const path = firstEscaped === 0 ? null : EXPLICIT_PATH.exec(rest);
   return {
     ratingCategory: '',
     notes: rest,
-    warning: written ? `No category matches "${written[1]}" — kept it as notes.` : null,
+    warning: path ? `No category matches "${path[1]}" — kept it as notes.` : null,
   };
 }
 
 export function parseRatingLine(line, { indented = false, index, parentFood = '' } = {}) {
-  const tokens = String(line).trim().split(/\s+/).filter(Boolean);
+  const tokens = tokenize(line);
   const scoreAt = findScoreIndex(tokens);
   if (scoreAt === -1) {
     return { error: `No score found — every rating line needs a number from 0 to 10, or ${NO_SCORE} for one you haven't scored yet.` };
   }
 
-  const score = tokens[scoreAt] === NO_SCORE ? '' : tokens[scoreAt];
-  const specifier = tokens.slice(0, scoreAt).join(' ');
+  const score = tokens[scoreAt].text === NO_SCORE ? '' : tokens[scoreAt].text;
+  const specifier = joinText(tokens.slice(0, scoreAt));
   const { ratingCategory, notes, warning } = splitCategoryAndNotes(tokens.slice(scoreAt + 1), index);
 
   let additionalInfo = notes;
@@ -436,7 +497,7 @@ export function parseText(text, categories = [], { now = new Date() } = {}) {
 
     if (!block) {
       block = {
-        restaurantName: line === NO_SCORE ? '' : line,
+        restaurantName: line === NO_SCORE ? '' : unescapeText(line),
         location: '',
         dateRated: '',
         seenBody: false,
@@ -451,8 +512,8 @@ export function parseText(text, categories = [], { now = new Date() } = {}) {
     // Second line is the location unless it already reads as a rating.
     if (!block.seenBody && !indented) {
       block.seenBody = true;
-      if (findScoreIndex(line.split(/\s+/)) === -1) {
-        block.location = line;
+      if (findScoreIndex(tokenize(line)) === -1) {
+        block.location = unescapeText(line);
         return;
       }
     }
@@ -486,6 +547,38 @@ export function parseText(text, categories = [], { now = new Date() } = {}) {
   for (const b of blocks) b.dateRated = blockTrailingDate(b) || blockLeadingDate(b);
 
   return { ratings, errors, warnings, blocks };
+}
+
+/**
+ * Backslashes kept as themselves, and any word that would be read as a score
+ * escaped — a food named "3 cheese pasta", a location "Pier 9".
+ */
+function escapeWords(value) {
+  return tokenize(escapeText(value))
+    .map((t) => (!t.escaped && looksLikeScore(t.text) ? `\\${t.raw}` : t.raw))
+    .join(' ');
+}
+
+/**
+ * An already-escaped restaurant or location line that would otherwise be read
+ * as a date, or as no restaurant at all.
+ */
+function escapeLine(text, now) {
+  return text === NO_SCORE || parseDateLine(text, now) ? `\\${text}` : text;
+}
+
+/**
+ * Notes, escaped where reading them back would take some of them for the
+ * category: notes that begin with a category's name, or with brackets.
+ */
+function escapeNotes(notes, categoryName, index) {
+  if (!notes) return '';
+  const text = escapeText(notes);
+  const reread = splitCategoryAndNotes(tokenize([categoryName, text].filter(Boolean).join(' ')), index);
+  const expected = categoryName ? resolveCategoryPhrase(categoryName, index) || '' : '';
+  // Text mode keeps one space between words, so that's all to compare.
+  const same = reread.ratingCategory === expected && reread.notes === notes.trim().split(/\s+/).join(' ');
+  return same ? text : `\\${text}`;
 }
 
 /**
@@ -534,10 +627,10 @@ export function generateTextLines(ratings, categories = [], { now = new Date() }
     if (parts.every((part) => part === '')) continue;
 
     const text = indent + [
-      rating.specifier || '',
+      escapeWords(rating.specifier || ''),
       score === '' ? NO_SCORE : score,
       categoryName,
-      notes,
+      escapeNotes(notes, rating.ratingCategory ? categoryName : '', index),
     ].filter((part) => part !== '').join(' ');
 
     const line = { text, id: rating.id };
@@ -567,8 +660,8 @@ export function generateTextLines(ratings, categories = [], { now = new Date() }
     if (out.length > 0) out.push({ text: '', id: null });
     // A block with no restaurant still needs a header line to stand on: an
     // empty one would read as the blank line that ends a block.
-    out.push({ text: restaurantName || NO_SCORE, id: null });
-    if (location) out.push({ text: location, id: null });
+    out.push({ text: restaurantName ? escapeLine(escapeText(restaurantName), now) : NO_SCORE, id: null });
+    if (location) out.push({ text: escapeLine(escapeWords(location), now), id: null });
     out.push(...lines);
   }
 

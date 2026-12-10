@@ -655,3 +655,110 @@ describe('date lines', () => {
     });
   });
 });
+
+describe('a backslash makes the next character plain text', () => {
+  const read = (text) => parseText(text, categories);
+  const fields = (r) => ({
+    restaurantName: r.restaurantName,
+    location: r.location,
+    specifier: r.specifier,
+    score: r.score,
+    ratingCategory: r.ratingCategory,
+    additionalInfo: r.additionalInfo,
+  });
+
+  it('keeps a number in the food name from being the score', () => {
+    const { ratings, errors } = read(['Pasta Place', 'Denver', '\\3 cheese pasta 8 really good'].join('\n'));
+    expect(errors).toEqual([]);
+    expect(ratings[0]).toMatchObject({ specifier: '3 cheese pasta', score: '8', additionalInfo: 'really good' });
+  });
+
+  it('works on a number anywhere in the name', () => {
+    const { ratings } = read(['Wings', 'Denver', 'Wings \\6 piece 7'].join('\n'));
+    expect(ratings[0]).toMatchObject({ specifier: 'Wings 6 piece', score: '7' });
+  });
+
+  it('escapes a ? so it is not a missing score', () => {
+    const { ratings } = read(['Diner', 'Denver', 'Mystery \\? meat 4'].join('\n'));
+    expect(ratings[0]).toMatchObject({ specifier: 'Mystery ? meat', score: '4' });
+  });
+
+  it('says there is no score when every number is escaped', () => {
+    const { ratings, errors } = read(['Pasta Place', 'Denver', '\\3 cheese pasta'].join('\n'));
+    expect(ratings).toEqual([]);
+    expect(errors).toHaveLength(1);
+  });
+
+  it('keeps a location with a number in it as the location', () => {
+    const { ratings } = read(['Fish Shack', 'Pier \\9', 'Cod 8'].join('\n'));
+    expect(ratings[0]).toMatchObject({ location: 'Pier 9', specifier: 'Cod', score: '8' });
+  });
+
+  it('keeps a restaurant that looks like a date or a ? as its name', () => {
+    expect(read(['\\9/1', 'Denver', 'Toast 6'].join('\n')).ratings[0].restaurantName).toBe('9/1');
+    expect(read(['\\?', 'Denver', 'Toast 6'].join('\n')).ratings[0].restaurantName).toBe('?');
+  });
+
+  it('keeps an escaped word out of the category', () => {
+    const { ratings, warnings } = read(['Diner', 'Denver', 'Fries 7 \\chicken was dry'].join('\n'));
+    expect(ratings[0]).toMatchObject({ ratingCategory: '', additionalInfo: 'chicken was dry' });
+    expect(warnings).toEqual([]);
+  });
+
+  it('stops the category at an escaped word', () => {
+    const { ratings } = read(['Ice', 'Denver', 'Scoop 9 ice \\cream again'].join('\n'));
+    expect(ratings[0]).toMatchObject({ ratingCategory: '', additionalInfo: 'ice cream again' });
+  });
+
+  it('makes an escaped bracket text, not a category', () => {
+    const { ratings } = read(['Diner', 'Denver', 'Fries 7 \\[greek] style'].join('\n'));
+    expect(ratings[0]).toMatchObject({ ratingCategory: '', additionalInfo: '[greek] style' });
+  });
+
+  it('reads a doubled backslash as a backslash', () => {
+    const { ratings } = read(['Diner', 'Denver', 'Fries 7 left\\\\right'].join('\n'));
+    expect(ratings[0].additionalInfo).toBe('left\\right');
+  });
+
+  it('changes nothing in a line without one', () => {
+    const { ratings } = read(["Zorba's", 'Denver', 'Gyro 8 greek really tender'].join('\n'));
+    expect(ratings[0]).toMatchObject({ specifier: 'Gyro', score: '8', ratingCategory: 'c-greek', additionalInfo: 'really tender' });
+  });
+
+  describe('rendering escapes what needs it', () => {
+    const ratings = [
+      { id: 'a', restaurantName: 'Pasta Place', location: 'Pier 9', specifier: '3 cheese pasta', score: '8', ratingCategory: '', additionalInfo: '' },
+      { id: 'b', restaurantName: 'Pasta Place', location: 'Pier 9', specifier: 'Fries', score: '7', ratingCategory: '', additionalInfo: 'chicken was dry' },
+      { id: 'c', restaurantName: '9/1', location: '', specifier: 'Toast', score: '6', ratingCategory: 'c-greek', additionalInfo: 'ice cream on top' },
+      { id: 'd', restaurantName: 'Back\\slash', location: '', specifier: 'Mystery ? meat', score: '', ratingCategory: '', additionalInfo: '[not] a category' },
+      { id: 'e', restaurantName: 'Back\\slash', location: '', specifier: 'Gyro', score: '8', ratingCategory: '', additionalInfo: 'greek style' },
+    ];
+
+    it('writes the escapes', () => {
+      expect(generateText(ratings, categories).split('\n')).toEqual([
+        'Pasta Place',
+        'Pier \\9',
+        '\\3 cheese pasta 8',
+        'Fries 7 \\chicken was dry',
+        '',
+        '\\9/1',
+        'Toast 6 greek ice cream on top',
+        '',
+        'Back\\\\slash',
+        'Mystery \\? meat ? \\[not] a category',
+        'Gyro 8 \\greek style',
+      ]);
+    });
+
+    it('reads back as what it was made from', () => {
+      const { ratings: reparsed, errors } = parseText(generateText(ratings, categories), categories);
+      expect(errors).toEqual([]);
+      expect(reparsed.map(fields)).toEqual(ratings.map(({ id, ...rest }) => rest));
+    });
+
+    it('leaves ordinary ratings as they were', () => {
+      const plain = [{ id: 'a', restaurantName: "Zorba's", location: 'Denver', specifier: 'Gyro', score: '8', ratingCategory: 'c-greek', additionalInfo: 'tender' }];
+      expect(generateText(plain, categories)).toBe("Zorba's\nDenver\nGyro 8 greek tender");
+    });
+  });
+});
