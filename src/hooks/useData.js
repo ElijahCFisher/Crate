@@ -14,6 +14,7 @@ import {
 } from '../utils/changelogUtils';
 import { API_BASE, DRIVE_FOLDER_NAME, DRIVE_PICTURES_FOLDER_NAME } from '../config';
 import { makeToTryItem, TOTRY_TYPE } from '../utils/toTryUtils';
+import { hasUnsyncedNotes } from '../utils/notesCache';
 
 // ── Offline persistence helpers ───────────────────────────────────────────────
 const CACHE_KEY  = 'food_ratings_data_cache_v1';
@@ -68,7 +69,7 @@ export function clearLocalDataStorage() {
 }
 /** How many local changes haven't reached Drive — what signing out would throw away. */
 export function countUnsyncedChanges() {
-  return Math.max(loadQueue().length, loadWal().length);
+  return Math.max(loadQueue().length, loadWal().length) + (hasUnsyncedNotes() ? 1 : 0);
 }
 function isNetworkError(err) {
   return err instanceof TypeError && err.message.toLowerCase().includes('fetch');

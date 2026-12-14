@@ -495,8 +495,9 @@ export default function AppLayout({ auth, data, onReauthenticate, onSignOut }) {
         pendingCount={pendingCount}
       />
 
-      {/* Non-blocking thin progress bar while fetching Drive data */}
-      {loading && <LinearProgress sx={{ height: 2 }} />}
+      {/* Non-blocking thin progress bar while fetching Drive data — on Notes,
+          until the notes are in too, since they arrive a moment after. */}
+      {(loading || (tab === 'notes' && auth.isAuthenticated && !settingsLoaded)) && <LinearProgress sx={{ height: 2 }} />}
 
       <Box sx={{ display: 'flex', flex: 1, minWidth: 0 }}>
       {/* Tab switcher — down the side on wide screens, across the top otherwise */}

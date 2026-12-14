@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import * as settingsService from '../services/settingsService';
+import { loadNotesCache, saveNotesCache, mergeNotes } from '../utils/notesCache';
 
 export function useSettings(folderId) {
   const [bulkAdds, setBulkAdds] = useState([]);
@@ -7,16 +8,18 @@ export function useSettings(folderId) {
   const [requestedToFollow, setRequestedToFollow] = useState([]); // [{ email, displayName }]
   const [sharedWith, setSharedWith] = useState([]);         // [{ email, displayName }]
   const [showAdvancedByDefault, setShowAdvancedByDefault] = useState(false);
-  const [notes, setNotes] = useState('');
+  // Notes open with what this device had last time, rather than empty while
+  // Drive loads, and can be written in meanwhile; see notesCache.
+  const [notes, setNotes] = useState(() => loadNotesCache().text);
   const [searchVocabulary, setSearchVocabulary] = useState('');
   const [fileId, setFileId] = useState(null);
-  // True once the settings file has been read: until then `notes` is a blank stand-in, not what's saved.
+  // True once the settings file has been read: until then `notes` is this device's copy, not yet checked against Drive.
   const [loaded, setLoaded] = useState(false);
 
   const fileIdRef = useRef(null);
   // Single ref tracking the authoritative settings state, used when writing
   // to ensure we never lose fields that were updated in a sibling callback.
-  const stateRef = useRef({ bulkAdds: [], following: [], requestedToFollow: [], sharedWith: [], showAdvancedByDefault: false, notes: '', searchVocabulary: '' });
+  const stateRef = useRef({ bulkAdds: [], following: [], requestedToFollow: [], sharedWith: [], showAdvancedByDefault: false, notes: loadNotesCache().text, searchVocabulary: '' });
   const vocabularyDebounceRef = useRef(null);
   // Per-field refs so callbacks can read current values without stale closures.
   const followingRef = useRef([]);
@@ -31,14 +34,17 @@ export function useSettings(folderId) {
     if (!folderId) {
       setFileId(null);
       fileIdRef.current = null;
-      const empty = { bulkAdds: [], following: [], requestedToFollow: [], sharedWith: [], showAdvancedByDefault: false, notes: '', searchVocabulary: '' };
+      // No folder yet — still signing in, or signed out (which clears the
+      // device's copy). Notes keep whatever this device has.
+      const cachedNotes = loadNotesCache().text;
+      const empty = { bulkAdds: [], following: [], requestedToFollow: [], sharedWith: [], showAdvancedByDefault: false, notes: cachedNotes, searchVocabulary: '' };
       stateRef.current = empty;
       setBulkAdds([]);
       setFollowing([]);
       setRequestedToFollow([]);
       setSharedWith([]);
       setShowAdvancedByDefault(false);
-      setNotes('');
+      setNotes(cachedNotes);
       setSearchVocabulary('');
       setLoaded(false);
       return;
@@ -62,6 +68,11 @@ export function useSettings(folderId) {
           notes: settings.notes || '',
           searchVocabulary: settings.searchVocabulary || '',
         };
+        // What's been written here while Drive loaded, or since this device
+        // last reached it, is kept; see mergeNotes.
+        const remoteNotes = s.notes;
+        s.notes = mergeNotes({ base: loadNotesCache().base, local: stateRef.current.notes, remote: remoteNotes });
+        saveNotesCache({ text: s.notes, base: remoteNotes });
         stateRef.current = s;
         followingRef.current = s.following;
         requestedRef.current = s.requestedToFollow;
@@ -73,6 +84,7 @@ export function useSettings(folderId) {
         setNotes(s.notes);
         setSearchVocabulary(s.searchVocabulary);
         setLoaded(true);
+        if (s.notes !== remoteNotes) write();
       } catch (err) {
         console.error('Settings load failed:', err);
       }
@@ -81,10 +93,22 @@ export function useSettings(folderId) {
     return () => { cancelled = true; };
   }, [folderId]);
 
+  /**
+   * Write the settings as they stand. Once Drive has them, the notes written
+   * are what it holds, which is what tells this device's copy it's caught up.
+   */
+  function write() {
+    const id = fileIdRef.current;
+    if (!id) return;
+    const written = stateRef.current;
+    settingsService.writeSettings(id, written)
+      .then(() => saveNotesCache({ text: stateRef.current.notes, base: written.notes }))
+      .catch(console.error);
+  }
+
   function persist(updates) {
     stateRef.current = { ...stateRef.current, ...updates };
-    const id = fileIdRef.current;
-    if (id) settingsService.writeSettings(id, stateRef.current).catch(console.error);
+    write();
   }
 
   const addBulkAdd = useCallback((uuids) => {
@@ -192,11 +216,11 @@ export function useSettings(folderId) {
   const updateNotes = useCallback((value) => {
     setNotes(value);
     stateRef.current = { ...stateRef.current, notes: value };
+    // Kept on the device straight away; Drive gets it once typing pauses, or,
+    // while it's still loading, when it's in (see the load above).
+    saveNotesCache({ text: value, base: loadNotesCache().base });
     if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
-    notesDebounceRef.current = setTimeout(() => {
-      const id = fileIdRef.current;
-      if (id) settingsService.writeSettings(id, stateRef.current).catch(console.error);
-    }, 1000);
+    notesDebounceRef.current = setTimeout(write, 1000);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Typed a keystroke at a time like notes, so written the same debounced way.
@@ -204,10 +228,7 @@ export function useSettings(folderId) {
     setSearchVocabulary(value);
     stateRef.current = { ...stateRef.current, searchVocabulary: value };
     if (vocabularyDebounceRef.current) clearTimeout(vocabularyDebounceRef.current);
-    vocabularyDebounceRef.current = setTimeout(() => {
-      const id = fileIdRef.current;
-      if (id) settingsService.writeSettings(id, stateRef.current).catch(console.error);
-    }, 1000);
+    vocabularyDebounceRef.current = setTimeout(write, 1000);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
